@@ -2218,6 +2218,22 @@ public class OCFileListFragment extends ExtendedListFragment implements
         return searchEvent;
     }
 
+    public int getMenuItemId() {
+        if (getClass() == GalleryFragment.class) {
+            return R.id.nav_gallery;
+        } else if (getClass() == SharedListFragment.class || isSearchEventShared() || currentSearchType == SHARED_FILTER) {
+            return R.id.nav_shared;
+        } else if (getClass() == GroupfolderListFragment.class || currentSearchType == SearchType.GROUPFOLDER) {
+            return R.id.nav_groupfolders;
+        } else if (isSearchEventFavorite() || currentSearchType == FAVORITE_SEARCH) {
+            return R.id.nav_favorites;
+        } else if (currentSearchType == RECENTLY_MODIFIED_SEARCH) {
+            return R.id.nav_recently_modified;
+        } else {
+            return R.id.nav_all_files;
+        }
+    }
+
     public boolean isSearchEventFavorite() {
         return isSearchEvent(SearchRemoteOperation.SearchType.FAVORITE_SEARCH);
     }
@@ -2234,6 +2250,6 @@ public class OCFileListFragment extends ExtendedListFragment implements
     }
 
     public boolean shouldNavigateBackToAllFiles() {
-        return ((this instanceof GalleryFragment) || isSearchEventFavorite() || DrawerActivity.menuItemId == R.id.nav_favorites);
+        return ((this instanceof GalleryFragment) || isSearchEventFavorite());
     }
 }
