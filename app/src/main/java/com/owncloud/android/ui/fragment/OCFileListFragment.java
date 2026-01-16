@@ -2218,6 +2218,18 @@ public class OCFileListFragment extends ExtendedListFragment implements
         return searchEvent;
     }
 
+    /**
+     * Returns the navigation drawer menu item corresponding to this fragment.
+     *
+     * <p>
+     * OCFileListFragment is the parent for GalleryFragment, SharedListFragment,
+     * and GroupfolderListFragment. It also internally handles listing favorites,
+     * shared files, or recently modified items via search events. This method
+     * checks the current fragment type and search state to give correct drawer menu ID.
+     * </p>
+     *
+     * @return the menu item ID to highlight in the navigation drawer
+     */
     public int getMenuItemId() {
         if (getClass() == GalleryFragment.class) {
             return R.id.nav_gallery;
