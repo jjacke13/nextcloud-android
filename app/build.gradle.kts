@@ -145,7 +145,7 @@ android {
         productFlavors {
             // used for f-droid
             register("generic") {
-                applicationId = "com.nextcloud.client"
+                applicationId = "com.nextcloud.client.p2p"
                 dimension = "default"
             }
 
@@ -186,6 +186,9 @@ android {
         excludes.addAll(listOf("META-INF/LICENSE*", "META-INF/versions/9/OSGI-INF/MANIFEST*"))
         pickFirsts.add("MANIFEST.MF") // workaround for duplicated manifest on some dependencies
     }
+
+    // holesail: the bundled holesail binary must land in nativeLibraryDir to be exec()d
+    packaging.jniLibs.useLegacyPackaging = true
 
     buildFeatures {
         buildConfig = true

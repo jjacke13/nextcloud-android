@@ -7,6 +7,7 @@
  */
 package com.owncloud.android.authentication
 
+import com.owncloud.android.holesail.HolesailUrlUtils
 import java.net.URI
 
 /**
@@ -15,8 +16,14 @@ import java.net.URI
 object AuthenticatorUrlUtils {
 
     private const val REMOTE_PHP_PATH = "/remote.php/dav"
+    private const val HOLESAIL_SCHEME = "hs://"
+
+    /** Checks if the URL is a Holesail P2P connection (hs:// scheme). */
+    fun isHolesailUrl(url: String?): Boolean = HolesailUrlUtils.isHolesailUrl(url)
 
     fun normalizeUrlSuffix(url: String): String {
+        if (isHolesailUrl(url)) return url.trim()
+        
         var normalizedUrl = url
         if (normalizedUrl.endsWith("/")) {
             normalizedUrl = normalizedUrl.substring(0, normalizedUrl.length - 1)
@@ -52,11 +59,20 @@ object AuthenticatorUrlUtils {
         return strippedUrl
     }
 
-    fun normalizeScheme(url: String): String = if (url.matches("[a-zA-Z][a-zA-Z0-9+.-]+://.+".toRegex())) {
-        val uri = URI.create(url)
-        val lcScheme = uri.scheme.lowercase()
-        String.format("%s:%s", lcScheme, uri.rawSchemeSpecificPart)
-    } else {
-        url
+    fun normalizeScheme(url: String): String {
+        if (isHolesailUrl(url)) {
+            val trimmed = url.trim()
+            return if (trimmed.lowercase().startsWith(HOLESAIL_SCHEME)) {
+                HOLESAIL_SCHEME + trimmed.substring(HOLESAIL_SCHEME.length)
+            } else trimmed
+        }
+        
+        return if (url.matches("[a-zA-Z][a-zA-Z0-9+.-]+://.+".toRegex())) {
+            val uri = URI.create(url)
+            val lcScheme = uri.scheme.lowercase()
+            String.format("%s:%s", lcScheme, uri.rawSchemeSpecificPart)
+        } else {
+            url
+        }
     }
 }

@@ -90,6 +90,7 @@ import com.owncloud.android.utils.ReceiversHelper;
 import com.owncloud.android.utils.SecurityUtils;
 import com.owncloud.android.utils.theme.CapabilityUtils;
 import com.owncloud.android.utils.theme.ViewThemeUtils;
+import com.owncloud.android.holesail.HolesailAccountHelper;
 
 import org.conscrypt.Conscrypt;
 import org.greenrobot.eventbus.EventBus;
@@ -328,6 +329,8 @@ public class MainApp extends Application implements HasAndroidInjector, NetworkC
         // initialise thumbnails cache on background thread
         ThumbnailsCacheManager.initDiskCacheAsync();
 
+        // Initialize Holesail P2P tunnels for accounts that use them
+        initHolesailTunnels();
 
         if (MDMConfig.INSTANCE.isLogEnabled(this)) {
             // use app writable dir, no permissions needed
@@ -1035,5 +1038,27 @@ public class MainApp extends Application implements HasAndroidInjector, NetworkC
     public void onTerminate() {
         super.onTerminate();
         ReceiversHelper.shutdown();
+    }
+
+    /** Starts Holesail P2P tunnels for accounts that use them (runs in background). */
+    private void initHolesailTunnels() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(500);
+                
+                android.accounts.Account[] accounts = android.accounts.AccountManager
+                    .get(this)
+                    .getAccountsByType(getAccountType(this));
+                
+                for (android.accounts.Account account : accounts) {
+                    if (HolesailAccountHelper.INSTANCE.isHolesailAccount(this, account)) {
+                        HolesailAccountHelper.INSTANCE.ensureConnectionReady(this, account);
+                        break; // Only one tunnel needed (all use same port)
+                    }
+                }
+            } catch (Exception e) {
+                Log_OC.e(TAG, "Error initializing Holesail tunnels", e);
+            }
+        }, "HolesailInit").start();
     }
 }

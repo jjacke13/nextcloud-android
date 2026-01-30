@@ -106,6 +106,9 @@ import com.owncloud.android.utils.ErrorMessageAdapter;
 import com.owncloud.android.utils.PermissionUtil;
 import com.owncloud.android.utils.WebViewUtil;
 import com.owncloud.android.utils.theme.ViewThemeUtils;
+import com.owncloud.android.holesail.HolesailConnectionHelper;
+import com.owncloud.android.holesail.HolesailTunnelService;
+import com.owncloud.android.holesail.HolesailUrlUtils;
 
 import java.io.InputStream;
 import java.net.URLDecoder;
@@ -179,6 +182,11 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
     private static final String KEY_USERNAME = "USERNAME";
     private static final String KEY_PASSWORD = "PASSWORD";
     private static final String KEY_ASYNC_TASK_IN_PROGRESS = "AUTH_IN_PROGRESS";
+    
+    // Holesail P2P connection key storage
+    public static final String KEY_HOLESAIL_CONNECTION_KEY = "HOLESAIL_CONNECTION_KEY";
+    private static final String KEY_IS_HOLESAIL_CONNECTION = "IS_HOLESAIL_CONNECTION";
+    private static final String KEY_HOLESAIL_KEY = "HOLESAIL_KEY";
 
     public static final String WEB_LOGIN = "/index.php/login/v2";
 
@@ -237,6 +245,10 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
     private AuthObject authObject = null;
     private String fallbackToken;
     private boolean onlyAdd = false;
+
+    // Holesail P2P connection state
+    private String mHolesailKey = null;
+    private boolean mIsHolesailConnection = false;
 
     private final Gson gson = new Gson();
 
@@ -297,6 +309,10 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
         if (savedInstanceState != null) {
             mWaitingForOpId = savedInstanceState.getLong(KEY_WAITING_FOR_OP_ID);
             mIsFirstAuthAttempt = savedInstanceState.getBoolean(KEY_AUTH_IS_FIRST_ATTEMPT_TAG);
+            
+            // Restore Holesail P2P connection state
+            mIsHolesailConnection = savedInstanceState.getBoolean(KEY_IS_HOLESAIL_CONNECTION, false);
+            mHolesailKey = savedInstanceState.getString(KEY_HOLESAIL_KEY, null);
         }
 
         boolean webViewLoginMethod = false;
@@ -803,6 +819,12 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
             outState.putBoolean(KEY_ASYNC_TASK_IN_PROGRESS, false);
         }
         mAsyncTask = null;
+        
+        /// Holesail P2P connection state
+        outState.putBoolean(KEY_IS_HOLESAIL_CONNECTION, mIsHolesailConnection);
+        if (mHolesailKey != null) {
+            outState.putString(KEY_HOLESAIL_KEY, mHolesailKey);
+        }
     }
 
     @Override
@@ -957,44 +979,93 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
         mServerInfo = new GetServerInfoOperation.ServerInfo();
 
         if (!uri.isEmpty()) {
-            if (accountSetupBinding != null) {
-                uri = AuthenticatorUrlUtils.INSTANCE.stripIndexPhpOrAppsFiles(uri);
-                accountSetupBinding.hostUrlInput.setText(uri);
+            // Check if this is a Holesail P2P connection
+            if (HolesailUrlUtils.INSTANCE.isHolesailUrl(uri)) {
+                mHolesailKey = uri;
+                mIsHolesailConnection = true;
+                
+                if (accountSetupBinding != null) {
+                    mServerStatusText = getResources().getString(R.string.auth_holesail_connecting);
+                    mServerStatusIcon = R.drawable.progress_small;
+                    showServerStatus();
+                }
+                
+                // Start tunnel in background thread
+                singleThreadExecutor.execute(() -> {
+                    HolesailConnectionHelper.ConnectionResult result = 
+                        HolesailConnectionHelper.INSTANCE.prepareConnection(AuthenticatorActivity.this, uri);
+                    
+                    runOnUiThread(() -> {
+                        if (result instanceof HolesailConnectionHelper.ConnectionResult.Ready) {
+                            HolesailConnectionHelper.ConnectionResult.Ready ready = 
+                                (HolesailConnectionHelper.ConnectionResult.Ready) result;
+                            HolesailTunnelService.Companion.start(AuthenticatorActivity.this, mHolesailKey);
+                            proceedWithServerCheck(ready.getEffectiveUrl());
+                        } else if (result instanceof HolesailConnectionHelper.ConnectionResult.Failed) {
+                            HolesailConnectionHelper.ConnectionResult.Failed failed = 
+                                (HolesailConnectionHelper.ConnectionResult.Failed) result;
+                            Log_OC.e(TAG, "Holesail tunnel failed: " + failed.getMessage());
+                            mServerStatusIcon = R.drawable.ic_alert;
+                            mServerStatusText = getString(R.string.auth_holesail_failed) + ": " + failed.getMessage();
+                            showServerStatus();
+                            mIsHolesailConnection = false;
+                            mHolesailKey = null;
+                        }
+                    });
+                });
+                return;
             }
-
-            try {
-                uri = AuthenticatorUrlUtils.INSTANCE.normalizeScheme(uri);
-            } catch (IllegalArgumentException ex) {
-                // Let the Nextcloud library check the error of the malformed URI
-                Log_OC.e(TAG, "Invalid URL", ex);
+            
+            // Don't reset Holesail state if already in a Holesail flow
+            // (completeLoginFlow calls checkOcServer with the tunnel URL)
+            if (!mIsHolesailConnection) {
+                mIsHolesailConnection = false;
+                mHolesailKey = null;
             }
+            proceedWithServerCheck(uri);
+        }
+    }
+    
+    /** Continues server check with the effective URL (tunnel URL for Holesail, original URL otherwise). */
+    private void proceedWithServerCheck(String uri) {
+        if (accountSetupBinding != null && !mIsHolesailConnection) {
+            uri = AuthenticatorUrlUtils.INSTANCE.stripIndexPhpOrAppsFiles(uri);
+            accountSetupBinding.hostUrlInput.setText(uri);
+        }
 
-            // Handle internationalized domain names
+        try {
+            uri = AuthenticatorUrlUtils.INSTANCE.normalizeScheme(uri);
+        } catch (IllegalArgumentException ex) {
+            // Let the Nextcloud library check the error of the malformed URI
+            Log_OC.e(TAG, "Invalid URL", ex);
+        }
+
+        // Handle internationalized domain names (skip for localhost/tunnel URLs)
+        if (!uri.startsWith("http://127.0.0.1") && !uri.startsWith("http://localhost")) {
             try {
                 uri = DisplayUtils.convertIdn(uri, true);
             } catch (IllegalArgumentException ex) {
                 // Let the Nextcloud library check the error of the malformed URI
                 Log_OC.e(TAG, "Error converting internationalized domain name " + uri, ex);
             }
+        }
 
-            if (accountSetupBinding != null) {
-                mServerStatusText = getResources().getString(R.string.auth_testing_connection);
-                mServerStatusIcon = R.drawable.progress_small;
-                showServerStatus();
-            }
+        if (accountSetupBinding != null) {
+            mServerStatusText = getResources().getString(R.string.auth_testing_connection);
+            mServerStatusIcon = R.drawable.progress_small;
+            showServerStatus();
+        }
 
-            // TODO maybe do this via async task
-            Intent getServerInfoIntent = new Intent();
-            getServerInfoIntent.setAction(OperationsService.ACTION_GET_SERVER_INFO);
-            getServerInfoIntent.putExtra(OperationsService.EXTRA_SERVER_URL,
-                                         AuthenticatorUrlUtils.INSTANCE.normalizeUrlSuffix(uri));
+        // TODO maybe do this via async task
+        Intent getServerInfoIntent = new Intent();
+        getServerInfoIntent.setAction(OperationsService.ACTION_GET_SERVER_INFO);
+        getServerInfoIntent.putExtra(OperationsService.EXTRA_SERVER_URL,
+                                     AuthenticatorUrlUtils.INSTANCE.normalizeUrlSuffix(uri));
 
-            if (mOperationsServiceBinder != null) {
-                mWaitingForOpId = mOperationsServiceBinder.queueNewOperation(getServerInfoIntent);
-            } else {
-                Log_OC.e(TAG, "Server check tried with OperationService unbound!");
-            }
-
+        if (mOperationsServiceBinder != null) {
+            mWaitingForOpId = mOperationsServiceBinder.queueNewOperation(getServerInfoIntent);
+        } else {
+            Log_OC.e(TAG, "Server check tried with OperationService unbound!");
         }
     }
 
@@ -1533,6 +1604,11 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
             mAccountMgr.setUserData(mAccount,
                                     Constants.KEY_OC_ACCOUNT_VERSION,
                                     Integer.toString(UserAccountManager.ACCOUNT_VERSION_WITH_PROPER_ID));
+            
+            // Store Holesail connection key if this is a P2P connection
+            if (mIsHolesailConnection && mHolesailKey != null) {
+                mAccountMgr.setUserData(mAccount, KEY_HOLESAIL_CONNECTION_KEY, mHolesailKey);
+            }
 
 
             setAccountAuthenticatorResult(intent.getExtras());
@@ -1570,7 +1646,24 @@ public class AuthenticatorActivity extends AccountAuthenticatorActivity
 
                 String resultData = data.getStringExtra("com.blikoon.qrcodescanner.got_qr_scan_relult");
 
-                if (resultData == null || !resultData.startsWith(getString(R.string.login_data_own_scheme))) {
+                if (resultData == null) {
+                    mServerStatusIcon = R.drawable.ic_alert;
+                    mServerStatusText = "QR Code could not be read!";
+                    showServerStatus();
+                    return;
+                }
+                
+                // Check if this is a Holesail P2P connection URL
+                if (HolesailUrlUtils.INSTANCE.isHolesailUrl(resultData)) {
+                    if (accountSetupBinding != null) {
+                        accountSetupBinding.hostUrlInput.setText(resultData);
+                    }
+                    checkOcServer();
+                    return;
+                }
+                
+                // Standard Nextcloud QR code handling
+                if (!resultData.startsWith(getString(R.string.login_data_own_scheme))) {
                     mServerStatusIcon = R.drawable.ic_alert;
                     mServerStatusText = "QR Code could not be read!";
                     showServerStatus();
